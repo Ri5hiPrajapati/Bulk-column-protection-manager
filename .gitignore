@@ -1,0 +1,15 @@
+# clasp — contains your private scriptId, never commit it
+.clasp.json
+
+# clasp credentials
+.clasprc.json
+
+# node
+node_modules/
+npm-debug.log*
+
+# os / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
