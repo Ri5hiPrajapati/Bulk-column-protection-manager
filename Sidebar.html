@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <style>
+    :root {
+      --accent: #1a73e8;
+      --danger: #d93025;
+      --ink: #202124;
+      --muted: #5f6368;
+      --line: #dadce0;
+      --bg-soft: #f8f9fa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Google Sans', Roboto, Arial, sans-serif;
+      color: var(--ink);
+      margin: 0;
+      padding: 14px;
+      font-size: 13px;
+    }
+    h1 { font-size: 15px; margin: 0 0 2px; }
+    .sub { color: var(--muted); font-size: 11px; margin-bottom: 14px; }
+    label { display: block; font-weight: 500; margin: 12px 0 4px; }
+    .hint { color: var(--muted); font-weight: 400; font-size: 11px; }
+    input[type=text], textarea {
+      width: 100%; padding: 7px 8px; border: 1px solid var(--line);
+      border-radius: 6px; font-size: 13px; font-family: inherit;
+    }
+    textarea { resize: vertical; min-height: 50px; }
+    input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .check { display: flex; align-items: flex-start; gap: 7px; margin-top: 10px; font-weight: 400; }
+    .check input { margin-top: 2px; }
+    .scope-name { margin-top: 8px; }
+    .btns { display: flex; gap: 8px; margin-top: 18px; }
+    button {
+      flex: 1; padding: 9px; border: none; border-radius: 6px;
+      font-size: 13px; font-weight: 500; cursor: pointer; font-family: inherit;
+    }
+    .primary { background: var(--accent); color: #fff; }
+    .danger  { background: #fff; color: var(--danger); border: 1px solid var(--danger); }
+    button:disabled { opacity: .55; cursor: default; }
+    .linkrow { display: flex; gap: 14px; margin-top: 10px; }
+    .linkrow a { color: var(--accent); cursor: pointer; font-size: 11px; text-decoration: none; }
+    #status {
+      margin-top: 14px; padding: 10px; border-radius: 6px; background: var(--bg-soft);
+      font-size: 12px; white-space: pre-wrap; display: none; border: 1px solid var(--line);
+    }
+    #status.show { display: block; }
+    .ok { color: #137333; } .err { color: var(--danger); }
+    .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid var(--line);
+            border-top-color: var(--accent); border-radius: 50%; animation: r .7s linear infinite;
+            vertical-align: middle; margin-right: 6px; }
+    @keyframes r { to { transform: rotate(360deg); } }
+    fieldset { border: none; padding: 0; margin: 0; }
+  </style>
+</head>
+<body>
+  <h1>Column Protection Manager</h1>
+  <div class="sub">Lock or unlock columns across every Sheet in a Drive folder.</div>
+
+  <label>Drive Folder Link / ID</label>
+  <input type="text" id="folderUrl" placeholder="https://drive.google.com/drive/folders/...">
+
+  <label>Sheet Scope</label>
+  <fieldset>
+    <div class="row">
+      <label class="check" style="margin:0;"><input type="radio" name="scope" value="all" checked> All sheets</label>
+      <label class="check" style="margin:0;"><input type="radio" name="scope" value="one"> One tab</label>
+    </div>
+    <input type="text" id="scopeName" class="scope-name" placeholder="Exact tab name" disabled>
+  </fieldset>
+
+  <label>Columns to Protect <span class="hint">(comma-separated)</span></label>
+  <input type="text" id="columns" placeholder="A, C, F">
+
+  <label>Authorized Emails <span class="hint">(comma-separated)</span></label>
+  <textarea id="emails" placeholder="alice@example.com, bob@example.com"></textarea>
+
+  <label class="check"><input type="checkbox" id="includeSubfolders"> Include subfolders</label>
+  <label class="check"><input type="checkbox" id="dryRun"> Dry run (preview only, no changes)</label>
+  <label class="check"><input type="checkbox" id="removeEverything"> On remove: clear ALL protections, not just this tool's</label>
+
+  <div class="linkrow">
+    <a id="loadLink">Load from sheet (B1–B4)</a>
+    <a id="saveLink">Save to sheet</a>
+  </div>
+
+  <div class="btns">
+    <button class="primary" id="applyBtn">Apply Protections</button>
+    <button class="danger"  id="removeBtn">Remove Protections</button>
+  </div>
+
+  <div id="status"></div>
+
+  <script>
+    var $ = function (id) { return document.getElementById(id); };
+
+    // Toggle the tab-name field with the scope radios.
+    document.querySelectorAll('input[name=scope]').forEach(function (r) {
+      r.addEventListener('change', function () {
+        $('scopeName').disabled = (document.querySelector('input[name=scope]:checked').value === 'all');
+      });
+    });
+
+    function gather() {
+      var scopeAll = document.querySelector('input[name=scope]:checked').value === 'all';
+      return {
+        folderUrl: $('folderUrl').value,
+        sheetScope: scopeAll ? 'All Sheets' : $('scopeName').value.trim(),
+        columns: $('columns').value,
+        emails: $('emails').value,
+        includeSubfolders: $('includeSubfolders').checked,
+        dryRun: $('dryRun').checked,
+        removeEverything: $('removeEverything').checked
+      };
+    }
+
+    function setBusy(busy, msg) {
+      $('applyBtn').disabled = busy;
+      $('removeBtn').disabled = busy;
+      var s = $('status');
+      s.className = 'show';
+      s.innerHTML = busy ? '<span class="spin"></span>' + (msg || 'Working…') : '';
+    }
+
+    function showResult(r) {
+      var lines = [];
+      if (r.dryRun) lines.push('DRY RUN — nothing changed.');
+      lines.push('Files processed: ' + r.filesProcessed);
+      if (r.filesSkipped) lines.push('Files skipped: ' + r.filesSkipped);
+      if (r.filesFailed)  lines.push('Files failed: ' + r.filesFailed);
+      lines.push(r.mode === 'apply'
+        ? 'Protections applied: ' + r.applied
+        : 'Protections removed: ' + r.removed);
+      if (r.errors && r.errors.length) {
+        lines.push('\nErrors:');
+        r.errors.slice(0, 12).forEach(function (e) { lines.push('• ' + e); });
+      }
+      var s = $('status');
+      s.className = 'show';
+      s.innerHTML = '<span class="' + (r.filesFailed ? 'err' : 'ok') + '">'
+                  + lines.join('\n') + '</span>';
+    }
+
+    function showError(e) {
+      var s = $('status');
+      s.className = 'show';
+      s.innerHTML = '<span class="err">' + (e && e.message ? e.message : e) + '</span>';
+      $('applyBtn').disabled = false;
+      $('removeBtn').disabled = false;
+    }
+
+    function run(mode) {
+      var payload = gather();
+      payload.mode = mode;
+
+      if (mode === 'remove') {
+        var what = payload.removeEverything
+          ? 'ALL protections (including ones made elsewhere)'
+          : "protections created by this tool";
+        if (!confirm('Remove ' + what + ' from sheets in the folder?')) return;
+      }
+
+      setBusy(true, mode === 'apply' ? 'Applying…' : 'Removing…');
+      google.script.run
+        .withSuccessHandler(function (r) { showResult(r); setBusy(false); })
+        .withFailureHandler(showError)
+        .runFromGui(payload);
+    }
+
+    $('applyBtn').addEventListener('click', function () { run('apply'); });
+    $('removeBtn').addEventListener('click', function () { run('remove'); });
+
+    $('loadLink').addEventListener('click', function () {
+      google.script.run.withSuccessHandler(function (c) {
+        $('folderUrl').value = c.folderUrl || '';
+        $('columns').value = c.columns || '';
+        $('emails').value = c.emails || '';
+        if ((c.sheetScope || '').toLowerCase() === 'all sheets' || !c.sheetScope) {
+          document.querySelector('input[name=scope][value=all]').checked = true;
+          $('scopeName').disabled = true; $('scopeName').value = '';
+        } else {
+          document.querySelector('input[name=scope][value=one]').checked = true;
+          $('scopeName').disabled = false; $('scopeName').value = c.sheetScope;
+        }
+      }).withFailureHandler(showError).loadConfigForGui();
+    });
+
+    $('saveLink').addEventListener('click', function () {
+      google.script.run
+        .withSuccessHandler(function () {
+          var s = $('status'); s.className = 'show';
+          s.innerHTML = '<span class="ok">Saved to cells B1–B4.</span>';
+        })
+        .withFailureHandler(showError)
+        .saveConfigFromGui(gather());
+    });
+  </script>
+</body>
+</html>
